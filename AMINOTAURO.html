@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMINOTAURO · Visor de Hechos desde el PDF</title>
+
+  <!-- PDF.js para leer y extraer el texto (soporta PDFs con y sin contraseña) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+  <!-- @cantoo/pdf-lib (JS puro, sin WASM) para poder descargar copia sin contraseña -->
+  <script src="https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js"></script>
+
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f0f2f5;
+      color: #1e293b;
+      padding: 24px;
+      margin: 0;
+      min-height: 100vh;
+      box-sizing: border-box;
+      transition: background 0.15s;
+    }
+
+    body.drag-activo {
+      background: #e0e7ff;
+    }
+
+    .app-header {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .brand-tag {
+      background: #1e293b;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.85rem;
+      letter-spacing: 0.08em;
+      padding: 5px 12px;
+      border-radius: 6px;
+    }
+
+    h2 {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.45rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .btn {
+      padding: 10px 18px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #1e293b;
+      font-size: 0.95rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: #f8fafc;
+      border-color: #94a3b8;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-decrypt {
+      background: #ecfdf5;
+      border-color: #86efac;
+      color: #166534;
+    }
+
+    .btn-decrypt:hover:not(:disabled) {
+      background: #dcfce7;
+      border-color: #4ade80;
+    }
+
+    #cajaPassword {
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      background: #fef3c7;
+      border: 1px solid #fcd34d;
+      color: #92400e;
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-size: 0.92rem;
+    }
+
+    #cajaPassword input {
+      padding: 7px 10px;
+      border: 1px solid #d97706;
+      border-radius: 6px;
+      font-size: 0.95rem;
+    }
+
+    #mensajeEstado {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-size: 0.92rem;
+    }
+
+    #mensajeEstado.error {
+      display: block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #fca5a5;
+    }
+
+    #mensajeEstado.info {
+      display: block;
+      background: #e0f2fe;
+      color: #075985;
+      border: 1px solid #7dd3fc;
+    }
+
+    #visor {
+      background: #ffffff;
+      padding: 24px;
+      border-radius: 12px;
+      white-space: pre-wrap;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+      margin-top: 10px;
+      min-height: 200px;
+      line-height: 1.45;
+      font-size: 0.96rem;
+    }
+
+    #titulo {
+      font-weight: bold;
+      font-size: 1.15rem;
+      margin-bottom: 16px;
+    }
+
+    .resaltado {
+      font-weight: bold;
+    }
+
+    #controles {
+      margin-top: 16px;
+      display: none;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+
+  <header class="app-header">
+    <span class="brand-tag">AMINOTAURO</span>
+    <h2>📄 Visor de Hechos desde el PDF</h2>
+  </header>
+
+  <div class="toolbar">
+    <input type="file" id="fileInput" accept=".pdf,application/pdf" />
+    <button class="btn" id="btnExtraer" onclick="procesarPDF()">📤 Recargar / Extraer</button>
+    <button class="btn btn-decrypt" id="btnDescargarLibre" style="display:none;" onclick="descargarPDFDesencriptado()">
+      🔓 Descargar PDF sin contraseña
+    </button>
+  </div>
+
+  <!-- Solo aparece si el PDF exige contraseña de apertura -->
+  <div id="cajaPassword">
+    <span>🔒 Este PDF está protegido con contraseña:</span>
+    <input type="password" id="pdfPassword" placeholder="Introduce la contraseña..." />
+    <button class="btn" onclick="procesarPDF()">🔓 Desbloquear y Extraer</button>
+  </div>
+
+  <div id="mensajeEstado"></div>
+
+  <div id="visor" style="display:none;">
+    <div id="titulo"></div>
+    <div id="contenido"></div>
+  </div>
+
+  <div id="controles">
+    <button class="btn" id="btnAnterior" onclick="anterior()">⬅️ Anterior</button>
+    <button class="btn" id="btnSiguiente" onclick="siguiente()">➡️ Siguiente</button>
+  </div>
+
+  <script>
+    let bloques = [];
+    let indiceActual = 0;
+    let archivoActual = null;
+    let bytesArchivoActual = null;
+    let nombreArchivoActual = '';
+    let passwordUsada = '';
+
+    const PALABRAS_ROJAS = [
+      'Hecho',
+      'Actuaciones',
+      'Modus Operandi',
+      'Informe Preliminar',
+      'Referencia',
+      'Referencias',
+      'Inf orme Preliminar'
+    ];
+
+    const PALABRAS_VERDES = [
+      'Zona Patrulla',
+      'Fecha y franja horaria  DEL HECHO'
+    ];
+
+    function mostrarMensaje(texto, tipo) {
+      const el = document.getElementById('mensajeEstado');
+      if (!texto) {
+        el.style.display = 'none';
+        el.className = '';
+        el.textContent = '';
+        return;
+      }
+      el.className = tipo;
+      el.textContent = texto;
+      el.style.display = 'block';
+    }
+
+    function reiniciarVistaParaNuevoArchivo(file) {
+      archivoActual = file;
+      bytesArchivoActual = null;
+      passwordUsada = '';
+      bloques = [];
+      indiceActual = 0;
+
+      document.getElementById('pdfPassword').value = '';
+      document.getElementById('cajaPassword').style.display = 'none';
+      document.getElementById('btnDescargarLibre').style.display = 'none';
+      document.getElementById('visor').style.display = 'none';
+      document.getElementById('controles').style.display = 'none';
+    }
+
+    // Carga y visualiza automáticamente al seleccionar un archivo
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      reiniciarVistaParaNuevoArchivo(file);
+      procesarPDF();
+    });
+
+    // Arrastrar y soltar en cualquier parte de la ventana para cargar automáticamente
+    document.body.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      document.body.classList.add('drag-activo');
+    });
+
+    document.body.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget === null) {
+        document.body.classList.remove('drag-activo');
+      }
+    });
+
+    document.body.addEventListener('drop', (e) => {
+      e.preventDefault();
+      document.body.classList.remove('drag-activo');
+      const file = e.dataTransfer.files[0];
+      if (!file) return;
+
+      if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+        mostrarMensaje('⚠️ Por favor arrastra un archivo PDF válido.', 'error');
+        return;
+      }
+
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        document.getElementById('fileInput').files = dt.files;
+      } catch (_) {}
+
+      reiniciarVistaParaNuevoArchivo(file);
+      procesarPDF();
+    });
+
+    // Permitir pulsar Enter en el campo contraseña
+    document.getElementById('pdfPassword').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') procesarPDF();
+    });
+
+    // Navegación rápida con flechas del teclado
+    document.addEventListener('keydown', (e) => {
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+      if (bloques.length === 0) return;
+      if (e.key === 'ArrowLeft') anterior();
+      if (e.key === 'ArrowRight') siguiente();
+    });
+
+    async function procesarPDF() {
+      const archivo = archivoActual || document.getElementById('fileInput').files[0];
+      if (!archivo) {
+        mostrarMensaje('⚠️ Por favor selecciona o arrastra un archivo PDF.', 'info');
+        return;
+      }
+
+      const password = document.getElementById('pdfPassword').value;
+      mostrarMensaje(`⏳ Cargando y extrayendo "${archivo.name}"...`, 'info');
+
+      try {
+        if (!bytesArchivoActual || nombreArchivoActual !== archivo.name) {
+          const buffer = await archivo.arrayBuffer();
+          bytesArchivoActual = new Uint8Array(buffer);
+          nombreArchivoActual = archivo.name;
+        }
+
+        const opciones = { data: bytesArchivoActual.slice() };
+        if (password !== '') {
+          opciones.password = password;
+        }
+
+        const pdf = await pdfjsLib.getDocument(opciones).promise;
+        passwordUsada = password;
+
+        document.getElementById('cajaPassword').style.display = 'none';
+        const textoCrudo = new TextDecoder('latin1').decode(bytesArchivoActual);
+        const estaCifrado = textoCrudo.includes('/Encrypt') || password !== '';
+        document.getElementById('btnDescargarLibre').style.display = estaCifrado ? 'inline-flex' : 'none';
+
+        const fragmentosPaginas = [];
+
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const pagina = await pdf.getPage(i);
+          const contenido = await pagina.getTextContent();
+          const partesPagina = [];
+          let ultimoY = null;
+
+          for (const item of contenido.items) {
+            const texto = item.str.trim();
+            const y = item.transform[5];
+
+            if (ultimoY !== null && Math.abs(y - ultimoY) > 10) {
+              partesPagina.push('\n');
+            }
+            partesPagina.push(texto, ' ');
+            ultimoY = y;
+          }
+
+          fragmentosPaginas.push(partesPagina.join(''));
+        }
+
+        const textoCompleto = fragmentosPaginas.join('\n');
+
+        const lineas = textoCompleto
+          .split('\n')
+          .map(linea => linea.trim())
+          .filter(linea =>
+            linea !== '' &&
+            !linea.includes('Consumado') &&
+            !linea.includes('OLI') &&
+            !linea.includes('L ugares')
+          );
+
+        extraerBloquesHechos(lineas.join('\n').trim());
+
+        if (bloques.length > 0) {
+          mostrarMensaje('', '');
+          mostrarBloque(0);
+        } else {
+          document.getElementById('visor').style.display = 'none';
+          document.getElementById('controles').style.display = 'none';
+          mostrarMensaje("⚠️ El PDF se leyó correctamente, pero no se encontraron bloques con 'Hecho'.", 'info');
+        }
+      } catch (error) {
+        console.error('❌ Error al procesar el PDF:', error);
+
+        if (error && error.name === 'PasswordException') {
+          document.getElementById('visor').style.display = 'none';
+          document.getElementById('controles').style.display = 'none';
+          document.getElementById('cajaPassword').style.display = 'flex';
+          document.getElementById('pdfPassword').focus();
+
+          if (password !== '') {
+            mostrarMensaje('❌ Contraseña incorrecta. Vuelve a intentarlo.', 'error');
+          } else {
+            mostrarMensaje('🔒 El archivo está encriptado con contraseña de apertura. Introdúcela arriba y pulsa Enter o "Desbloquear y Extraer".', 'info');
+          }
+        } else {
+          mostrarMensaje('❌ No se pudo procesar el PDF: ' + (error.message || error), 'error');
+        }
+      }
+    }
+
+    async function descargarPDFDesencriptado() {
+      if (!bytesArchivoActual) return;
+
+      if (typeof window.PDFLib === 'undefined') {
+        alert('❌ No se pudo cargar la librería para guardar el PDF desencriptado.');
+        return;
+      }
+
+      try {
+        const pdfDoc = await window.PDFLib.PDFDocument.load(bytesArchivoActual, {
+          password: passwordUsada || ''
+        });
+        const bytesLibres = await pdfDoc.save({ useObjectStreams: false });
+        const blob = new Blob([bytesLibres], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = nombreArchivoActual.replace(/\.pdf$/i, '') + '_desencriptado.pdf';
+        document.body.appendChild(enlace);
+        enlace.click();
+        document.body.removeChild(enlace);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        console.error(err);
+        alert('❌ No se pudo generar el archivo desencriptado, pero puedes visualizar los textos sin problema.');
+      }
+    }
+
+    function extraerBloquesHechos(texto) {
+      bloques = [];
+      const partes = texto.split(/(?:\r?\n){1,2}(?=Hecho\s*\d*)/g);
+
+      for (const bloque of partes) {
+        const limpio = bloque
+          .split('\n')
+          .map(linea => linea.trim())
+          .filter(linea => linea !== '')
+          .join('\n')
+          .trim();
+
+        if (limpio.startsWith('Hecho')) {
+          bloques.push(limpio);
+        }
+      }
+    }
+
+    function escaparHTML(texto) {
+      return texto
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function mostrarBloque(indice) {
+      if (bloques.length === 0) return;
+      indiceActual = indice;
+
+      const bloqueOriginal = escaparHTML(bloques[indice]);
+      const bloqueConResaltado = resaltarPalabrasClave(bloqueOriginal);
+
+      document.getElementById('titulo').textContent = `📌 Hecho ${indice + 1} de ${bloques.length}`;
+      document.getElementById('contenido').innerHTML = bloqueConResaltado;
+      document.getElementById('visor').style.display = 'block';
+      document.getElementById('controles').style.display = 'flex';
+
+      document.getElementById('btnAnterior').disabled = (indice === 0);
+      document.getElementById('btnSiguiente').disabled = (indice === bloques.length - 1);
+    }
+
+    function resaltarPalabrasClave(texto) {
+      for (const palabra of PALABRAS_ROJAS) {
+        const regex = new RegExp(`\\b${palabra}\\b`, 'g');
+        texto = texto.replace(regex, `<span class="resaltado" style="color:red;">${palabra}</span>`);
+      }
+
+      for (const palabra of PALABRAS_VERDES) {
+        const regex = new RegExp(`\\b${palabra}\\b`, 'g');
+        texto = texto.replace(regex, `<span class="resaltado" style="color:green;">${palabra}</span>`);
+      }
+
+      return texto;
+    }
+
+    function anterior() {
+      if (indiceActual > 0) mostrarBloque(indiceActual - 1);
+    }
+
+    function siguiente() {
+      if (indiceActual < bloques.length - 1) mostrarBloque(indiceActual + 1);
+    }
+  </script>
+
+</body>
+</html>
